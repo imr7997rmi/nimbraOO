@@ -36,7 +36,30 @@ use sha2::{Digest, Sha256};
 
 /// Where release builds read the newest version from (set by `scripts/bundle-macos.sh`, and
 /// on Windows by the release build in `.github/workflows/windows.yml`).
+#[cfg(not(target_os = "macos"))]
 const FEED: Option<&str> = option_env!("NIMBRA_UPDATE_FEED");
+/// nimbraOO: on the Mac, updates come from the Nivvoo Apps feed, as the rest of the suite's
+/// (a ZIP of the universal app and a small JSON), for builds made by
+/// `scripts/mod-install-macos.sh`, which sets `NIMBRAOO_BUILD`. Other builds never update.
+#[cfg(target_os = "macos")]
+const FEED: Option<&str> = if option_env!("NIMBRAOO_BUILD").is_some() {
+    Some(NIVVOO_FEED)
+} else {
+    None
+};
+#[cfg(target_os = "macos")]
+const NIVVOO_FEED: &str =
+    "https://raw.githubusercontent.com/imr7997rmi/nivvoo-apps/main/nimbraOO-latest.json";
+/// Where the feed's ZIP is (the feed names it relative to its own folder).
+const NIVVOO_BASE: &str = "https://raw.githubusercontent.com/imr7997rmi/nivvoo-apps/main/";
+/// This build's number (`YYYYMMDD.HHMM`): a new build of the same Nimbra version is newer.
+const BUILD: &str = match option_env!("NIMBRAOO_BUILD") {
+    Some(build) => build,
+    None => "",
+};
+/// nimbraOO's app in /Applications, beside the official Nimbra.app.
+#[cfg(target_os = "macos")]
+const APP_NAME: &str = "nimbraOO.app";
 /// Only downloads from Nimbra's own GitHub releases are fetched.
 const DOWNLOADS: &str = "https://github.com/nimbra-mail/desktop/releases/download/";
 /// Where the releases were before the repo moved to the nimbra-mail organization. GitHub
@@ -45,7 +68,8 @@ const DOWNLOADS: &str = "https://github.com/nimbra-mail/desktop/releases/downloa
 const LEGACY_DOWNLOADS: &str = "https://github.com/luangjokaj/nimbra/releases/download/";
 /// The signature an update must carry: Apple's Developer ID chain, this team's leaf.
 #[cfg(not(any(target_os = "windows", target_os = "linux")))]
-const REQUIREMENT: &str = "anchor apple generic and certificate leaf[subject.OU] = \"62TSR9B3L6\"";
+// nimbraOO: signed with Nivvoo's own certificate (team 588TXTU272), not Nimbra's.
+const REQUIREMENT: &str = "anchor apple generic and certificate leaf[subject.OU] = \"588TXTU272\"";
 /// A download (disk image, installer or tarball) bigger than this is not Nimbra.
 const MAX_DOWNLOAD: u64 = 300 * 1024 * 1024;
 
@@ -59,7 +83,8 @@ const INTEL_FEED: &str =
 /// silicon Mac (moved there with Migration Assistant, say) it moves to the main build.
 #[cfg(target_os = "macos")]
 fn mac_feed(feed: String) -> String {
-    if cfg!(target_arch = "x86_64") && !translated() {
+    // nimbraOO's build is universal: one feed for every Mac.
+    if feed != NIVVOO_FEED && cfg!(target_arch = "x86_64") && !translated() {
         INTEL_FEED.to_string()
     } else {
         feed
@@ -119,6 +144,15 @@ pub struct Manifest {
     /// ID signature.
     #[serde(default)]
     pub signature: String,
+    /// nimbraOO: the build number (`YYYYMMDD.HHMM`), for builds of the same version.
+    #[serde(default)]
+    pub build: String,
+}
+
+/// nimbraOO: whether `version` (with its `build`) is newer than this app.
+fn newer_build(version: &str, build: &str) -> bool {
+    newer(version, env!("CARGO_PKG_VERSION"))
+        || (version.trim() == env!("CARGO_PKG_VERSION") && !build.is_empty() && build > BUILD)
 }
 
 /// How far a new version has got on its way in, for the window to show meanwhile.
@@ -205,7 +239,7 @@ fn work_dir() -> Option<PathBuf> {
 /// The new app, once it is downloaded and checked.
 #[cfg(not(any(target_os = "windows", target_os = "linux")))]
 fn staged_app() -> Option<PathBuf> {
-    Some(work_dir()?.join("Nimbra.app"))
+    Some(work_dir()?.join(APP_NAME))
 }
 
 /// The version waiting in the caches, if one is (and it is newer than this one).
@@ -213,7 +247,8 @@ fn staged_app() -> Option<PathBuf> {
 pub fn staged() -> Option<String> {
     let app = staged_app()?;
     let version = version_of(&app)?;
-    newer(&version, env!("CARGO_PKG_VERSION")).then_some(version)
+    let build = build_of(&app).unwrap_or_default();
+    newer_build(&version, &build).then_some(version)
 }
 
 /// Whether `a` is a newer `x.y.z` than `b`.
@@ -227,6 +262,15 @@ pub fn newer(a: &str, b: &str) -> bool {
 
 /// Checks the manifest only what the app expects, from where it expects it.
 fn checked(manifest: Manifest) -> Result<Manifest> {
+    // nimbraOO: the Nivvoo Apps feed names its ZIP relative to itself.
+    #[cfg(target_os = "macos")]
+    let manifest = {
+        let mut manifest = manifest;
+        if !manifest.url.contains("://") && !manifest.url.is_empty() {
+            manifest.url = format!("{NIVVOO_BASE}{}", manifest.url);
+        }
+        manifest
+    };
     let numbers = manifest.version.split('.').count() == 3
         && manifest
             .version
@@ -237,7 +281,8 @@ fn checked(manifest: Manifest) -> Result<Manifest> {
     }
     let ours = [DOWNLOADS, LEGACY_DOWNLOADS]
         .iter()
-        .any(|base| manifest.url.starts_with(base));
+        .any(|base| manifest.url.starts_with(base))
+        || (cfg!(target_os = "macos") && manifest.url.starts_with(NIVVOO_BASE));
     if !ours || manifest.url.contains("..") {
         bail!("{}", t!("system-update-error-not-ours"));
     }
@@ -296,9 +341,18 @@ fn check_reporting(reporter: &Reporter) -> Result<Found> {
         .read_json()
         .with_context(|| t!("system-update-error-reading"))?;
     let manifest = checked(manifest)?;
-    if !newer(&manifest.version, env!("CARGO_PKG_VERSION")) {
+    if !newer_build(&manifest.version, &manifest.build) {
         return Ok(Found::Current);
     }
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    if staged().as_deref() == Some(manifest.version.as_str())
+        && staged_app()
+            .and_then(|app| build_of(&app))
+            .is_some_and(|build| build == manifest.build)
+    {
+        return Ok(Found::Ready(manifest.version));
+    }
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
     if staged().as_deref() == Some(manifest.version.as_str()) {
         return Ok(Found::Ready(manifest.version));
     }
@@ -431,44 +485,24 @@ fn fetch_and_unpack(
     reporter: &Reporter,
 ) -> Result<()> {
     let bytes = download(agent, manifest, reporter)?;
-    let dmg = work.join("Nimbra.dmg");
-    std::fs::write(&dmg, &bytes).with_context(|| t!("system-update-error-saving"))?;
+    // nimbraOO: a ZIP of the app (Nivvoo Apps), unpacked with ditto.
+    let zip = work.join("nimbraOO.zip");
+    std::fs::write(&zip, &bytes).with_context(|| t!("system-update-error-saving"))?;
+    run(Command::new("/usr/bin/ditto").args(["-x", "-k"]).arg(&zip).arg(work))?;
+    let _ = std::fs::remove_file(&zip);
+    let staged = work.join(APP_NAME);
 
-    // Its app, copied out of the mounted image.
-    let mount = work.join("mount");
-    std::fs::create_dir_all(&mount)?;
-    run(Command::new("/usr/bin/hdiutil")
-        .args([
-            "attach",
-            "-nobrowse",
-            "-readonly",
-            "-noautoopen",
-            "-mountpoint",
-        ])
-        .arg(&mount)
-        .arg(&dmg))?;
-    let staged = work.join("Nimbra.app");
-    let copied = run(Command::new("/usr/bin/ditto")
-        .arg(mount.join("Nimbra.app"))
-        .arg(&staged));
-    let _ = run(Command::new("/usr/bin/hdiutil")
-        .args(["detach", "-quiet", "-force"])
-        .arg(&mount));
-    let _ = std::fs::remove_dir(&mount);
-    copied?;
-    let _ = std::fs::remove_file(&dmg);
-
-    // Signed by this team, notarized, and the version it says it is.
+    // Signed with Nivvoo's certificate, and the version and build it says it is. (Not
+    // notarized: built and signed on the developer's own Mac, as the rest of the suite.)
     run(Command::new("/usr/bin/codesign")
         .args(["--verify", "--deep", "--strict", "-R"])
         .arg(format!("={REQUIREMENT}"))
         .arg(&staged))
     .with_context(|| t!("system-update-error-not-signed"))?;
-    run(Command::new("/usr/sbin/spctl")
-        .args(["--assess", "--type", "execute"])
-        .arg(&staged))
-    .with_context(|| t!("system-update-error-not-notarized"))?;
-    if version_of(&staged).as_deref() != Some(manifest.version.as_str()) {
+    if version_of(&staged).as_deref() != Some(manifest.version.as_str())
+        || (!manifest.build.is_empty()
+            && build_of(&staged).as_deref() != Some(manifest.build.as_str()))
+    {
         bail!(
             "{}",
             t!(
@@ -495,6 +529,23 @@ fn version_of(app: &Path) -> Option<String> {
         .arg("read")
         .arg(app.join("Contents/Info"))
         .arg("CFBundleShortVersionString")
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    output
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&output.stdout).trim().to_string())
+        .filter(|v| !v.is_empty())
+}
+
+/// nimbraOO: the build number in an app's Info.plist (`CFBundleVersion`).
+#[cfg(not(any(target_os = "windows", target_os = "linux")))]
+fn build_of(app: &Path) -> Option<String> {
+    let output = Command::new("/usr/bin/defaults")
+        .arg("read")
+        .arg(app.join("Contents/Info"))
+        .arg("CFBundleVersion")
         .stderr(Stdio::null())
         .output()
         .ok()?;
@@ -624,6 +675,7 @@ mod tests {
             sha256: sha.into(),
             notes: "https://github.com/nimbra-mail/desktop/releases/tag/v0.1.1".into(),
             signature: String::new(),
+            build: String::new(),
         }
     }
 
@@ -693,6 +745,12 @@ mod tests {
             assert!(checked(manifest("0.1.1", url, SHA)).is_err(), "{url}");
         }
         assert!(checked(manifest("0.1.1-beta", &good, SHA)).is_err());
+        #[cfg(target_os = "macos")]
+        {
+            let ours = checked(manifest("0.1.69", "nimbraOO-latest.zip", SHA)).unwrap();
+            assert_eq!(ours.url, format!("{NIVVOO_BASE}nimbraOO-latest.zip"));
+            assert!(checked(manifest("0.1.69", "../x.zip", SHA)).is_err());
+        }
         assert!(checked(manifest("0.1.1", &good, "abc")).is_err());
     }
 }

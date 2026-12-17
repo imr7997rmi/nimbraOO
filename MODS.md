@@ -25,6 +25,22 @@ Ported from emailOO (#4), inspired by eM Client.
 - Code: `src/nextcloud.rs`, `src/settings_nextcloud.rs`, `insertLink` in
   `src/editor.html`, the question in `src/composer.rs` (`files_dropped`, `CloudDrop`).
 
+### Account pictures in the backup
+
+Settings › General › Backup now carries the picture chosen by hand for each account
+(made small, by address) under the app's part (`account_photos`), and puts it back on
+import for the accounts with the same address (`src/settings_backup.rs`).
+
+### Updates from Nivvoo Apps
+
+On the Mac, nimbraOO updates itself from
+`https://raw.githubusercontent.com/imr7997rmi/nivvoo-apps/main/nimbraOO-latest.json`
+like the rest of the suite: universal ZIP, SHA-256, signed with our certificate (team
+588TXTU272), version plus build number (`src/update.rs`).
+
+- `scripts/mod-install-macos.sh`: universal build, installs `/Applications/nimbraOO.app`.
+- `scripts/publicar.sh ["notas"]`: the same, then publishes ZIP and JSON to nivvoo-apps.
+
 ## Following upstream
 
 ```bash

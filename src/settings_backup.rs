@@ -18,17 +18,82 @@ const SHORTCUTS: &str = "shortcuts";
 const SWIPES: &str = "swipes";
 const SIDEBAR: &str = "sidebar";
 const APP_ICON: &str = "app_icon";
+/// nimbraOO: the pictures chosen by hand for each account, by its address, as base64.
+const ACCOUNT_PHOTOS: &str = "account_photos";
+/// nimbraOO: the most account pictures read from a file.
+const MAX_ACCOUNT_PHOTOS: usize = 100;
 
 impl Nimbra {
     /// This Mac's backup file, as bytes.
     fn backup_file(&self) -> anyhow::Result<Vec<u8>> {
-        let app = app_values(
+        let mut app = app_values(
             &crate::shortcuts::current(),
             self.swipes,
             self.sidebar_prefs,
             crate::app_icon::current(),
         )?;
+        let photos = self.chosen_account_photos();
+        if !photos.is_empty() {
+            app.insert(ACCOUNT_PHOTOS.to_string(), serde_json::to_value(photos)?);
+        }
         backup::export(&self.settings, app)
+    }
+
+    /// nimbraOO: each account's picture chosen by hand, by its address, made small
+    /// (`pictures::small_photo`) and as base64, for the backup file.
+    fn chosen_account_photos(&self) -> std::collections::BTreeMap<String, String> {
+        use base64::Engine as _;
+        let mut photos = std::collections::BTreeMap::new();
+        for account in &self.settings.accounts {
+            let store = self
+                .store_of(&account.id)
+                .or_else(|| crate::store::Store::open(&account.id).ok().map(std::sync::Arc::new));
+            let Some(store) = store else {
+                continue;
+            };
+            let Some((_, bytes)) = nimbra_core::accounts::chosen_photo(&store) else {
+                continue;
+            };
+            let Some(small) = crate::app::pictures::small_photo(bytes) else {
+                continue;
+            };
+            photos.insert(
+                account.email.to_lowercase(),
+                base64::engine::general_purpose::STANDARD.encode(small),
+            );
+        }
+        photos
+    }
+
+    /// nimbraOO: puts back the pictures a backup holds on the accounts here with the same
+    /// address, each checked as one chosen by hand is (`accounts::choose_photo`).
+    fn import_account_photos(&mut self, photos: Vec<(String, Vec<u8>)>, cx: &mut Context<Self>) {
+        for (email, bytes) in photos {
+            let Some(id) = self
+                .settings
+                .accounts
+                .iter()
+                .find(|a| a.email.eq_ignore_ascii_case(&email))
+                .map(|a| a.id.clone())
+            else {
+                continue;
+            };
+            let store = self
+                .store_of(&id)
+                .or_else(|| crate::store::Store::open(&id).ok().map(std::sync::Arc::new));
+            let Some(store) = store else {
+                continue;
+            };
+            if nimbra_core::accounts::choose_photo(&store, &bytes).is_err() {
+                continue;
+            }
+            self.chosen_photos.insert(id.clone());
+            if let Some(image) = crate::app::photo_image(bytes) {
+                self.photos.insert(id.clone(), image);
+            }
+            self.photo_answers.insert(id, PhotoAnswer::Theirs);
+        }
+        cx.notify();
     }
 
     /// Puts a backup in place, and in effect at once.
@@ -69,6 +134,9 @@ impl Nimbra {
         }
         if let Some(icon) = part.icon {
             crate::app_icon::choose(&icon);
+        }
+        if !part.photos.is_empty() {
+            self.import_account_photos(part.photos, cx);
         }
         cx.refresh_windows();
         cx.notify();
@@ -329,6 +397,8 @@ struct AppPart {
     swipes: Option<crate::swipe::Swipes>,
     sidebar: Option<crate::sidebar_prefs::SidebarPrefs>,
     icon: Option<String>,
+    /// nimbraOO: account pictures by address, decoded (checked again as they go in).
+    photos: Vec<(String, Vec<u8>)>,
 }
 
 /// The app's part of a backup, as `backup_file` writes it.
@@ -360,6 +430,24 @@ fn app_part(app: &std::collections::BTreeMap<String, serde_json::Value>) -> AppP
             .get(APP_ICON)
             .and_then(|icon| icon.as_str())
             .map(str::to_string),
+        photos: app
+            .get(ACCOUNT_PHOTOS)
+            .and_then(|photos| photos.as_object())
+            .map(|photos| {
+                use base64::Engine as _;
+                photos
+                    .iter()
+                    .take(MAX_ACCOUNT_PHOTOS)
+                    .filter_map(|(email, data)| {
+                        let bytes = base64::engine::general_purpose::STANDARD
+                            .decode(data.as_str()?)
+                            .ok()
+                            .filter(|b| b.len() <= nimbra_core::accounts::MAX_CHOSEN_PHOTO)?;
+                        Some((email.clone(), bytes))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
     }
 }
 
@@ -604,7 +692,22 @@ mod tests {
                 swipes: Some(swipes),
                 sidebar: Some(sidebar),
                 icon: Some("night".into()),
+                photos: Vec::new(),
             }
+        );
+    }
+
+    #[test]
+    fn account_photos_read_back_by_address() {
+        let mut app = std::collections::BTreeMap::new();
+        app.insert(
+            ACCOUNT_PHOTOS.to_string(),
+            serde_json::json!({"me@example.com": "iVBORw0K", "bad@example.com": "%%%"}),
+        );
+        let part = app_part(&app);
+        assert_eq!(
+            part.photos,
+            vec![("me@example.com".to_string(), vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a])]
         );
     }
 
