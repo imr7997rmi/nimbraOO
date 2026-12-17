@@ -218,3 +218,26 @@ compose-quoted-a11y = Quoted message
 # name and address (or the address alone), and its place in the list.
 compose-suggestion-a11y = { $name }, { $address }, { $position } of { $count }
 compose-suggestion-address-a11y = { $address }, { $position } of { $count }
+
+## nimbraOO: files dropped from the synced Nextcloud folder
+
+compose-cloud-question = { $name } ({ $size }) is in your Nextcloud folder. Attach it, or send a download link instead?
+compose-cloud-more = { $count ->
+    [one] 1 more file waiting
+   *[other] { $count } more files waiting
+}
+compose-cloud-use-password = Password
+compose-cloud-generate = Generate
+compose-cloud-expiry = Expires
+compose-cloud-1-day = 1 day
+compose-cloud-30-days = 30 days
+compose-cloud-no-expiry = Never
+compose-cloud-cancel = Cancel
+compose-cloud-attach = Attach
+compose-cloud-link = Create link
+compose-cloud-making = Creating link…
+compose-cloud-failed = Nextcloud could not make the link: { $error }
+compose-cloud-password = Password: { $password }
+compose-cloud-expires-1 = Available for 1 day
+compose-cloud-expires-30 = Available for 30 days
+compose-cloud-expires-never = No expiry

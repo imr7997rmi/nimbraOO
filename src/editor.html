@@ -1895,6 +1895,25 @@ a[data-nimbra-dim] { color: var(--link, var(--accent)) !important; }
       restore();
       pasteContent(paste.html, paste.text);
     },
+    // nimbraOO: a public cloud link in place of a file: its name linked, then lines of
+    // plain details (size, password, expiry). Built from nodes, never from HTML.
+    insertLink(href, label, details) {
+      if (typeof href !== 'string' || !/^https?:\/\//i.test(href)) return;
+      restore();
+      const p = document.createElement('p');
+      const a = document.createElement('a');
+      a.setAttribute('href', href);
+      a.textContent = String(label || href);
+      p.appendChild(a);
+      for (const line of Array.isArray(details) ? details : []) {
+        p.appendChild(document.createElement('br'));
+        p.appendChild(document.createTextNode(String(line)));
+      }
+      document.execCommand('insertHTML', false, p.outerHTML);
+      changed();
+      state();
+      keepCaret();
+    },
     // A picture pasted or dropped: at the cursor, or where it was dropped (`x`, `y` in the
     // view) when that is in the message. Put in at its best fit and picked, so it can be
     // sized at once.

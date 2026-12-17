@@ -991,3 +991,21 @@ settings-row-notes = Show notes in list view
 settings-row-notes-detail = Shows each note under its email in the list.
 settings-note-color = Note color
 settings-note-color-detail = Used for notes in the list and in open emails.
+
+## nimbraOO: Settings › Composing › Nextcloud links
+
+settings-nextcloud = Nextcloud links
+settings-nextcloud-about = Files you drop on a message from your synced Nextcloud folder can go as a public download link instead of an attachment. The link is made on the server: nothing is uploaded again.
+settings-nextcloud-url = Server
+settings-nextcloud-user = User name
+settings-nextcloud-password = App password
+settings-nextcloud-password-placeholder = Paste an app password
+settings-nextcloud-password-detail = Make one in Nextcloud under Settings › Security › Devices & sessions.
+settings-nextcloud-password-saved = App password saved.
+settings-nextcloud-password-forgotten = App password removed.
+settings-nextcloud-local = Synced folder on this computer
+settings-nextcloud-local-placeholder = Read from the Nextcloud app
+settings-nextcloud-remote = Folder on the server
+settings-nextcloud-folder-detected = Left empty, the Nextcloud app's folder is used: { $local } (server: { $remote }).
+settings-nextcloud-folder-none = The Nextcloud app's settings weren't found: write the folder here.
+settings-nextcloud-folder-detail = Files inside this folder offer a link when dropped.

@@ -965,3 +965,21 @@ settings-note-color-detail = Para las notas de la lista y de los correos abierto
 settings-attachment-reminder = Recordatorio de adjuntos
 settings-attachment-reminder-detail = Antes de enviar, pregunta si el mensaje menciona un adjunto pero no tiene ninguno.
 settings-compose-in-window = Abrir los mensajes nuevos y las respuestas en una ventana nueva
+
+## nimbraOO: Ajustes › Redacción › Enlaces de Nextcloud
+
+settings-nextcloud = Enlaces de Nextcloud
+settings-nextcloud-about = Los archivos que sueltes en un mensaje desde tu carpeta sincronizada de Nextcloud pueden ir como enlace público de descarga en vez de como adjunto. El enlace se crea en el servidor: no se vuelve a subir nada.
+settings-nextcloud-url = Servidor
+settings-nextcloud-user = Usuario
+settings-nextcloud-password = Contraseña de aplicación
+settings-nextcloud-password-placeholder = Pega una contraseña de aplicación
+settings-nextcloud-password-detail = Créala en Nextcloud en Ajustes › Seguridad › Dispositivos y sesiones.
+settings-nextcloud-password-saved = Contraseña de aplicación guardada.
+settings-nextcloud-password-forgotten = Contraseña de aplicación eliminada.
+settings-nextcloud-local = Carpeta sincronizada en este ordenador
+settings-nextcloud-local-placeholder = Se lee de la app de Nextcloud
+settings-nextcloud-remote = Carpeta en el servidor
+settings-nextcloud-folder-detected = Si lo dejas vacío, se usa la carpeta de la app de Nextcloud: { $local } (servidor: { $remote }).
+settings-nextcloud-folder-none = No se encontraron los ajustes de la app de Nextcloud: escribe la carpeta aquí.
+settings-nextcloud-folder-detail = Los archivos de esta carpeta ofrecen enlace al soltarlos.

@@ -57,6 +57,7 @@ mod mcp;
 mod memory;
 mod news;
 mod notes;
+mod nextcloud;
 mod notify;
 mod one_instance;
 mod paste_media;
