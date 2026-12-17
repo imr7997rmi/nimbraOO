@@ -44,6 +44,7 @@ mod mail_app_windows;
 mod mail_views;
 mod mcp;
 mod memory;
+mod nextcloud;
 mod notify;
 mod one_instance;
 mod paste_media;

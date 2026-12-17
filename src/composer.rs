@@ -94,6 +94,9 @@ pub(super) struct Composer {
     /// Send (`None`) or Send later (at that time) found an attachment mentioned and none
     /// attached: the word it found, shown in the reminder above the buttons.
     pub(super) forgot: Option<(String, Option<i64>)>,
+    /// nimbraOO: files dropped from the synced Nextcloud folder, asking whether to attach
+    /// them or send a public link instead (`nextcloud.rs`).
+    pub(super) cloud: Option<CloudDrop>,
     /// Send anyway was chosen in that reminder: the next send doesn't ask again.
     pub(super) attach_checked: bool,
     /// Put the keyboard in the message body once the editor shows it.
@@ -179,6 +182,16 @@ pub(super) struct Composer {
     /// Writing help on it: the selection, and the card above the message (`ai_compose.rs`).
     pub(super) ai: super::ai_compose::ComposeAi,
     pub(super) _subscriptions: Vec<gpui::Subscription>,
+}
+
+/// nimbraOO: the question shown for files dropped from the synced Nextcloud folder: attach
+/// the first, or link to it (with a password and an expiry), then the next.
+pub(super) struct CloudDrop {
+    pub(super) queue: Vec<std::path::PathBuf>,
+    pub(super) password: Entity<TextInput>,
+    pub(super) use_password: bool,
+    pub(super) expiry: crate::nextcloud::Expiry,
+    pub(super) busy: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -782,6 +795,7 @@ impl Nimbra {
             load: None,
             format: [false; 8],
             forgot: None,
+            cloud: None,
             attach_checked: false,
             focus_body: false,
             subject,
@@ -1306,7 +1320,7 @@ impl Nimbra {
             }
             EditorEvent::Save => self.save_draft(cx),
             EditorEvent::ToggleFull => self.toggle_compose_window(cx),
-            EditorEvent::Dropped(paths) => self.attach_files(paths, cx),
+            EditorEvent::Dropped(paths) => self.files_dropped(paths, cx),
             // The page asks: it cannot read the clipboard itself.
             EditorEvent::PastePlain => {
                 let text = cx.read_from_clipboard().and_then(|item| item.text());
@@ -3681,6 +3695,190 @@ impl Nimbra {
         cx.notify();
     }
 
+    /// nimbraOO: dropped files. Those in the synced Nextcloud folder ask first whether to
+    /// go as a public link; the rest are attached.
+    pub(super) fn files_dropped(&mut self, paths: Vec<std::path::PathBuf>, cx: &mut Context<Self>) {
+        let settings = crate::nextcloud::load();
+        let (cloud, rest): (Vec<_>, Vec<_>) = paths
+            .into_iter()
+            .partition(|path| path.is_file() && settings.holds(path));
+        if !rest.is_empty() {
+            self.attach_files(rest, cx);
+        }
+        if cloud.is_empty() {
+            return;
+        }
+        let t = self.theme();
+        let Some(composer) = &mut self.compose else {
+            return;
+        };
+        match &mut composer.cloud {
+            Some(drop) => drop.queue.extend(cloud),
+            None => {
+                let password = cx.new(|cx| {
+                    let mut input = TextInput::new(cx, "", t.faint, t.violet);
+                    input.set(crate::nextcloud::generate_share_password(), usize::MAX, cx);
+                    input
+                });
+                composer.cloud = Some(CloudDrop {
+                    queue: cloud,
+                    password,
+                    use_password: true,
+                    expiry: crate::nextcloud::Expiry::ThirtyDays,
+                    busy: false,
+                });
+            }
+        }
+        cx.notify();
+    }
+
+    /// nimbraOO: the file asked about is done with: on to the next, or the question closes.
+    fn cloud_next(&mut self, cx: &mut Context<Self>) {
+        let Some(composer) = &mut self.compose else {
+            return;
+        };
+        let Some(drop) = &mut composer.cloud else {
+            return;
+        };
+        if !drop.queue.is_empty() {
+            drop.queue.remove(0);
+        }
+        drop.busy = false;
+        if drop.queue.is_empty() {
+            composer.cloud = None;
+        } else {
+            let password = drop.password.clone();
+            password.update(cx, |input, cx| {
+                input.set(crate::nextcloud::generate_share_password(), usize::MAX, cx)
+            });
+        }
+        cx.notify();
+    }
+
+    /// nimbraOO: attaches the file asked about, as any dropped file.
+    fn cloud_attach(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = self
+            .compose
+            .as_ref()
+            .and_then(|c| c.cloud.as_ref())
+            .and_then(|d| d.queue.first().cloned())
+        else {
+            return;
+        };
+        self.attach_files(vec![path], cx);
+        self.cloud_next(cx);
+    }
+
+    /// nimbraOO: makes a public link to the file asked about, off the main thread, and puts
+    /// it in the message where the cursor is.
+    fn cloud_link(&mut self, cx: &mut Context<Self>) {
+        let Some(composer) = &mut self.compose else {
+            return;
+        };
+        let serial = composer.serial;
+        let Some(drop) = &mut composer.cloud else {
+            return;
+        };
+        if drop.busy {
+            return;
+        }
+        let Some(path) = drop.queue.first().cloned() else {
+            return;
+        };
+        let password = drop
+            .use_password
+            .then(|| drop.password.read(cx).text())
+            .filter(|p| !p.trim().is_empty());
+        let expiry = drop.expiry;
+        drop.busy = true;
+        composer.error = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let made = {
+                let (path, password) = (path.clone(), password.clone());
+                cx.background_executor()
+                    .spawn(async move {
+                        crate::nextcloud::create_public_share(&path, password.as_deref(), expiry)
+                    })
+                    .await
+            };
+            this.update(cx, |this, cx| {
+                if this.compose.as_ref().is_none_or(|c| c.serial != serial) {
+                    return;
+                }
+                match made {
+                    Ok(url) => {
+                        this.insert_cloud_link(&url, &path, password.as_deref(), expiry, cx);
+                        this.cloud_next(cx);
+                        this.composer_changed(cx);
+                    }
+                    Err(error) => {
+                        if let Some(composer) = &mut this.compose {
+                            if let Some(drop) = &mut composer.cloud {
+                                drop.busy = false;
+                            }
+                            composer.error =
+                                Some(t!("compose-cloud-failed", error = error.to_string()));
+                        }
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// nimbraOO: the link, its size, password and expiry, in the message.
+    fn insert_cloud_link(
+        &mut self,
+        url: &str,
+        path: &std::path::Path,
+        password: Option<&str>,
+        expiry: crate::nextcloud::Expiry,
+        cx: &mut Context<Self>,
+    ) {
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| url.to_string());
+        let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+        let mut details = vec![super::reading::file_size(size)];
+        details.retain(|d| !d.is_empty());
+        if let Some(password) = password {
+            details.push(t!("compose-cloud-password", password = password.to_string()).to_string());
+        }
+        details.push(
+            match expiry {
+                crate::nextcloud::Expiry::OneDay => t!("compose-cloud-expires-1"),
+                crate::nextcloud::Expiry::ThirtyDays => t!("compose-cloud-expires-30"),
+                crate::nextcloud::Expiry::Never => t!("compose-cloud-expires-never"),
+            }
+            .to_string(),
+        );
+        let Some(rich) = self.compose.as_ref().map(|c| c.rich) else {
+            return;
+        };
+        if rich {
+            if let Some(editor) = &self.editor {
+                editor.insert_link(url, &name, &details);
+            }
+            return;
+        }
+        // The plain fields: one line each, after what is written.
+        let mut new_lines = vec![String::new(), format!("{name}: {url}")];
+        new_lines.extend(details);
+        for text in new_lines {
+            let n = self.compose.as_ref().map_or(0, |c| c.lines.len());
+            let (line, subscription) = self.new_field(Field::Line(n), "", cx);
+            line.update(cx, |input, cx| input.set(text, 0, cx));
+            if let Some(composer) = &mut self.compose {
+                composer.lines.push(line);
+                composer._subscriptions.push(subscription);
+            }
+        }
+    }
+
     /// Reads picked or dropped files into the composer, within Gmail's 25 MB limit.
     fn attach_files(&mut self, paths: Vec<std::path::PathBuf>, cx: &mut Context<Self>) {
         let Some(composer) = &self.compose else {
@@ -4763,7 +4961,7 @@ impl Nimbra {
             .flex_col()
             .bg(t.raised)
             .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| {
-                this.attach_files(paths.paths().to_vec(), cx)
+                this.files_dropped(paths.paths().to_vec(), cx)
             }))
             .drag_over::<gpui::ExternalPaths>(move |style, _, _, _| style.border_color(accent))
             .when(full, |d| d.relative().size_full())
@@ -5676,6 +5874,168 @@ impl Nimbra {
                         ),
                 )
             })
+            // nimbraOO: a file from the synced Nextcloud folder: attach it, or link to it.
+            .when_some(
+                composer.cloud.as_ref().and_then(|drop| {
+                    let path = drop.queue.first()?;
+                    Some((
+                        path.clone(),
+                        drop.password.clone(),
+                        drop.use_password,
+                        drop.expiry,
+                        drop.busy,
+                        drop.queue.len(),
+                    ))
+                }),
+                |d, (path, password, use_password, expiry, busy, count)| {
+                    use crate::nextcloud::Expiry;
+                    let name = path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+                    let size = super::reading::file_size(size);
+                    let mut question = t!("compose-cloud-question", name = name, size = size);
+                    if count > 1 {
+                        question = format!("{question} ({})", t!("compose-cloud-more", count = count - 1)).into();
+                    }
+                    let password_row = div()
+                        .flex()
+                        .items_center()
+                        .gap(dp(8.))
+                        .w_full()
+                        .child(
+                            super::settings_window::switch(t, use_password)
+                                .id("cloud-use-password")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    if let Some(drop) =
+                                        this.compose.as_mut().and_then(|c| c.cloud.as_mut())
+                                    {
+                                        drop.use_password = !drop.use_password;
+                                    }
+                                    cx.notify();
+                                })),
+                        )
+                        .child(div().text_size(dp(12.5)).text_color(t.text).child(t!("compose-cloud-use-password")))
+                        .when(use_password, |d| {
+                            d.child(
+                                div()
+                                    .flex_1()
+                                    .min_w(dp(0.))
+                                    .h(dp(28.))
+                                    .px(dp(8.))
+                                    .flex()
+                                    .items_center()
+                                    .rounded(dp(7.))
+                                    .bg(t.hover)
+                                    .border_1()
+                                    .border_color(t.border)
+                                    .child(password),
+                            )
+                            .child(
+                                button(t, ButtonKind::Ghost, &t!("compose-cloud-generate"), None)
+                                    .id("cloud-generate")
+                                    .press_soft()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        if let Some(drop) =
+                                            this.compose.as_ref().and_then(|c| c.cloud.as_ref())
+                                        {
+                                            drop.password.update(cx, |input, cx| {
+                                                input.set(
+                                                    crate::nextcloud::generate_share_password(),
+                                                    usize::MAX,
+                                                    cx,
+                                                )
+                                            });
+                                        }
+                                    })),
+                            )
+                        });
+                    let expiry_row = div()
+                        .flex()
+                        .items_center()
+                        .gap(dp(6.))
+                        .child(div().text_size(dp(12.5)).text_color(t.text).child(t!("compose-cloud-expiry")))
+                        .children(Expiry::ALL.iter().enumerate().map(|(i, option)| {
+                            let option = *option;
+                            let label = match option {
+                                Expiry::OneDay => t!("compose-cloud-1-day"),
+                                Expiry::ThirtyDays => t!("compose-cloud-30-days"),
+                                Expiry::Never => t!("compose-cloud-no-expiry"),
+                            };
+                            let kind = if option == expiry {
+                                ButtonKind::Secondary
+                            } else {
+                                ButtonKind::Ghost
+                            };
+                            button(t, kind, &label, None)
+                                .id(("cloud-expiry", i))
+                                .press_soft()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if let Some(drop) =
+                                        this.compose.as_mut().and_then(|c| c.cloud.as_mut())
+                                    {
+                                        drop.expiry = option;
+                                    }
+                                    cx.notify();
+                                }))
+                        }));
+                    let buttons = div()
+                        .flex()
+                        .justify_end()
+                        .gap(dp(8.))
+                        .child(
+                            button(t, ButtonKind::Ghost, &t!("compose-cloud-cancel"), None)
+                                .id("cloud-cancel")
+                                .press_soft()
+                                .on_click(cx.listener(|this, _, _, cx| this.cloud_next(cx))),
+                        )
+                        .child(
+                            button(t, ButtonKind::Secondary, &t!("compose-cloud-attach"), None)
+                                .id("cloud-attach")
+                                .press_soft()
+                                .on_click(cx.listener(|this, _, _, cx| this.cloud_attach(cx))),
+                        )
+                        .child(
+                            button(
+                                t,
+                                ButtonKind::Primary,
+                                &if busy {
+                                    t!("compose-cloud-making")
+                                } else {
+                                    t!("compose-cloud-link")
+                                },
+                                None,
+                            )
+                            .id("cloud-link")
+                            .press_soft()
+                            .on_click(cx.listener(|this, _, _, cx| this.cloud_link(cx))),
+                        );
+                    let controls = div()
+                        .flex()
+                        .flex_col()
+                        .gap(dp(8.))
+                        .w_full()
+                        .child(password_row)
+                        .child(expiry_row)
+                        .child(buttons);
+                    d.child(
+                        div()
+                            .flex()
+                            .justify_center()
+                            .border_t_1()
+                            .border_color(t.border)
+                            .child(column(div()).px(dp(icons)).pt(dp(12.)).child(
+                                crate::ui::callout(
+                                    t,
+                                    t.violet,
+                                    question,
+                                    Some(controls.into_any_element()),
+                                ),
+                            )),
+                    )
+                },
+            )
             // Send found an attachment mentioned and none attached: attach, or send anyway.
             .when_some(
                 composer

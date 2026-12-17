@@ -130,3 +130,26 @@ compose-editor-link-remove = Quitar
 compose-forgot-attachment = Escribiste «{ $word }», pero no hay nada adjunto. ¿Querías adjuntar archivos?
 compose-send-anyway = Enviar de todos modos
 compose-attachment-words = adjunto, adjunta, adjuntos, adjuntas, archivo adjunto, te adjunto
+
+## nimbraOO: archivos soltados desde la carpeta sincronizada de Nextcloud
+
+compose-cloud-question = { $name } ({ $size }) está en tu carpeta de Nextcloud. ¿Adjuntarlo o enviar un enlace de descarga?
+compose-cloud-more = { $count ->
+    [one] 1 archivo más en espera
+   *[other] { $count } archivos más en espera
+}
+compose-cloud-use-password = Contraseña
+compose-cloud-generate = Generar
+compose-cloud-expiry = Caduca
+compose-cloud-1-day = 1 día
+compose-cloud-30-days = 30 días
+compose-cloud-no-expiry = Nunca
+compose-cloud-cancel = Cancelar
+compose-cloud-attach = Adjuntar
+compose-cloud-link = Crear enlace
+compose-cloud-making = Creando enlace…
+compose-cloud-failed = Nextcloud no pudo crear el enlace: { $error }
+compose-cloud-password = Contraseña: { $password }
+compose-cloud-expires-1 = Disponible durante 1 día
+compose-cloud-expires-30 = Disponible durante 30 días
+compose-cloud-expires-never = Sin caducidad

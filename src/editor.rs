@@ -508,6 +508,11 @@ mod platform {
             self.call("insertPlain", &[text.into()]);
         }
 
+        /// nimbraOO: inserts a link to `href` named `label`, with `details` on lines under it.
+        pub fn insert_link(&self, href: &str, label: &str, details: &[String]) {
+            self.call("insertLink", &[href.into(), label.into(), details.into()]);
+        }
+
         /// Allows inline `data:` image pasting and loading (true in the composer, false in
         /// Settings' signature editor).
         pub fn allow_images(&self, on: bool) {
@@ -634,6 +639,7 @@ mod platform {
         pub fn placeholder(&self, _: &str) {}
         pub fn exec(&self, _: &str) {}
         pub fn insert_plain(&self, _: &str) {}
+        pub fn insert_link(&self, _: &str, _: &str, _: &[String]) {}
         pub fn pin_selection(&self) {}
         pub fn replace_selection(&self, _: &str) {}
         pub fn replace_body(&self, _: &str) {}
@@ -750,6 +756,10 @@ mod drawn {
 
         pub fn insert_plain(&self, text: &str) {
             self.call("insertPlain", &[text.into()]);
+        }
+
+        pub fn insert_link(&self, href: &str, label: &str, details: &[String]) {
+            self.call("insertLink", &[href.into(), label.into(), details.into()]);
         }
 
         pub fn allow_images(&self, on: bool) {
