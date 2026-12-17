@@ -62,6 +62,9 @@ mod settings_color_rules;
 // Settings › AI: writing help and where its requests go (`crate::ai`).
 #[path = "settings_ai.rs"]
 pub(super) mod settings_ai;
+// nimbraOO: Settings › Composing › Nextcloud links (`crate::nextcloud`).
+#[path = "settings_nextcloud.rs"]
+mod settings_nextcloud;
 // Settings › Composing: a signature made by writing help (`Action::Signature`).
 #[path = "settings_signature_ai.rs"]
 mod settings_signature_ai;
@@ -477,6 +480,8 @@ pub(super) struct SettingsWindow {
     assistants_loading: bool,
     /// Settings › AI's fields and what it read (`settings_ai`).
     ai: settings_ai::AiPane,
+    /// nimbraOO: Settings › Composing › Nextcloud links (`settings_nextcloud`).
+    nextcloud: settings_nextcloud::NextcloudPane,
     /// Privacy & Security › Blocked senders: each account's blocked addresses (account id,
     /// address, its senders), read from the account's store when the section shows (and
     /// again whenever this window is brought forward); `None` until read.
@@ -744,6 +749,12 @@ impl SettingsWindow {
         let ai_base = field(cx, || crate::ai::settings::OLLAMA.into());
         let ai_key = field(cx, || t!("settings-ai-key-placeholder"));
         ai_key.update(cx, |input, _| input.set_secret(true));
+        let nc_url = field(cx, || "https://cloud.example.com".into());
+        let nc_user = field(cx, SharedString::default);
+        let nc_password = field(cx, || t!("settings-nextcloud-password-placeholder"));
+        nc_password.update(cx, |input, _| input.set_secret(true));
+        let nc_local = field(cx, || t!("settings-nextcloud-local-placeholder"));
+        let nc_remote = field(cx, || "/".into());
         let sidebar_focus = cx.focus_handle().tab_stop(true);
         let mut subscriptions = subscriptions;
         let record_focus = cx.focus_handle();
@@ -867,6 +878,18 @@ impl SettingsWindow {
                 },
             ),
         );
+        for input in [&nc_url, &nc_user, &nc_local, &nc_remote] {
+            subscriptions.push(cx.subscribe(input, |this, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Changed) {
+                    this.nextcloud_field_changed(cx);
+                }
+            }));
+        }
+        subscriptions.push(cx.subscribe(&nc_password, |this, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Enter) {
+                this.nextcloud_save_password(false, cx);
+            }
+        }));
         subscriptions.push(cx.subscribe(&own_name, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Changed) {
                 this.own_name_changed(cx);
@@ -979,6 +1002,13 @@ impl SettingsWindow {
             assistants: None,
             assistants_loading: false,
             ai: settings_ai::AiPane::new(ai_base, ai_key),
+            nextcloud: settings_nextcloud::NextcloudPane::new(
+                nc_url,
+                nc_user,
+                nc_password,
+                nc_local,
+                nc_remote,
+            ),
             confirm_remove: asking,
             unsent: Default::default(),
             dialog_focus,
@@ -6978,6 +7008,7 @@ impl SettingsWindow {
                 backup = "{{to_first_name|there}}"
             ),
         ));
+        groups.push(self.nextcloud_group(t, cx));
         groups
     }
 
