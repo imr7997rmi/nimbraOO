@@ -67,6 +67,7 @@ mod memory;
 mod network_windows;
 mod news;
 mod notes;
+mod nextcloud;
 mod notify;
 #[cfg(target_os = "linux")]
 mod omarchy;

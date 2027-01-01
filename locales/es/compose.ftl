@@ -231,3 +231,25 @@ compose-templates-taken = Ya hay otra plantilla con este nombre.
 scam-reply-note = Este mensaje lo envió { $name } <{ $address }>, pero las respuestas van a { $reply }, una dirección a la que nunca has escrito.
 scam-reply-warned = El correo al que respondes puede ser una estafa. Tu respuesta iría a { $reply }, una dirección a la que nunca has escrito, no a { $address }.
 scam-reply-instead = Responder a { $address } en su lugar
+## nimbraOO: archivos soltados desde la carpeta sincronizada de Nextcloud
+
+compose-cloud-question = { $name } ({ $size }) está en tu carpeta de Nextcloud. ¿Adjuntarlo o enviar un enlace de descarga?
+compose-cloud-more = { $count ->
+    [one] 1 archivo más en espera
+   *[other] { $count } archivos más en espera
+}
+compose-cloud-use-password = Contraseña
+compose-cloud-generate = Generar
+compose-cloud-expiry = Caduca
+compose-cloud-1-day = 1 día
+compose-cloud-30-days = 30 días
+compose-cloud-no-expiry = Nunca
+compose-cloud-cancel = Cancelar
+compose-cloud-attach = Adjuntar
+compose-cloud-link = Crear enlace
+compose-cloud-making = Creando enlace…
+compose-cloud-failed = Nextcloud no pudo crear el enlace: { $error }
+compose-cloud-password = Contraseña: { $password }
+compose-cloud-expires-1 = Disponible durante 1 día
+compose-cloud-expires-30 = Disponible durante 30 días
+compose-cloud-expires-never = Sin caducidad
